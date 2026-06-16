@@ -1,0 +1,517 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>PDF 요약기 — AI 문서 요약</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: { sans: ['Noto Sans KR', 'sans-serif'] }
+        }
+      }
+    }
+  </script>
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@300;400;500;700&display=swap" rel="stylesheet">
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+  <style>
+    body { font-family: 'Noto Sans KR', sans-serif; }
+    .drop-zone.drag-over { border-color: #3b82f6; background-color: #eff6ff; }
+    .spinner { animation: spin 1s linear infinite; }
+    @keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+    .fade-in { animation: fadeIn 0.4s ease-in; }
+    @keyframes fadeIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
+    .summary-content h2 { font-size: 1.1rem; font-weight: 700; margin: 1.2rem 0 0.5rem; color: #1e40af; }
+    .summary-content ul { list-style: disc; padding-left: 1.5rem; margin: 0.4rem 0; }
+    .summary-content li { margin-bottom: 0.3rem; }
+    .summary-content p { margin-bottom: 0.6rem; line-height: 1.75; }
+    pre.summary-raw { white-space: pre-wrap; word-break: break-word; font-family: 'Noto Sans KR', sans-serif; font-size: 0.95rem; line-height: 1.8; }
+  </style>
+</head>
+<body class="min-h-screen bg-gradient-to-br from-slate-50 to-blue-50">
+
+<!-- file:// 실행 안내 배너 -->
+<div id="fileProtocolBanner" class="hidden bg-amber-500 text-white">
+  <div class="max-w-3xl mx-auto px-4 py-3 flex items-center gap-3">
+    <span class="text-xl shrink-0">⚠️</span>
+    <div class="flex-1 text-sm">
+      <span class="font-semibold">파일을 직접 열면 API 호출이 차단됩니다.</span>
+      <span class="opacity-90 ml-1">같은 폴더의 <strong>PDF요약기_실행.bat</strong>을 더블클릭해서 실행하세요.</span>
+    </div>
+  </div>
+</div>
+
+<!-- Header -->
+<header class="bg-white border-b border-slate-200 shadow-sm">
+  <div class="max-w-3xl mx-auto px-4 py-4 flex items-center justify-between">
+    <div class="flex items-center gap-3">
+      <div class="w-9 h-9 bg-blue-600 rounded-lg flex items-center justify-center text-white text-lg">📄</div>
+      <div>
+        <h1 class="text-lg font-bold text-slate-800">PDF 요약기</h1>
+        <p class="text-xs text-slate-500">AI 기반 문서 요약 서비스</p>
+      </div>
+    </div>
+    <button onclick="toggleSettings()" class="text-slate-500 hover:text-slate-700 flex items-center gap-1 text-sm px-3 py-1.5 rounded-lg hover:bg-slate-100 transition">
+      ⚙️ 설정
+    </button>
+  </div>
+</header>
+
+<!-- Settings Panel -->
+<div id="settingsPanel" class="hidden bg-amber-50 border-b border-amber-200">
+  <div class="max-w-3xl mx-auto px-4 py-4">
+    <h3 class="text-sm font-semibold text-amber-800 mb-2">🔑 OpenRouter API 키 설정</h3>
+    <div class="flex gap-2">
+      <input id="apiKeyInput" type="password" placeholder="sk-or-v1-..."
+        class="flex-1 text-sm px-3 py-2 border border-amber-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-amber-400 font-mono"
+        oninput="saveApiKey()">
+      <button onclick="toggleApiKeyVisibility()" class="px-3 py-2 text-sm bg-amber-100 hover:bg-amber-200 border border-amber-300 rounded-lg text-amber-800 transition">
+        보기
+      </button>
+    </div>
+    <p class="text-xs text-amber-600 mt-1.5">API 키는 브라우저 로컬 스토리지에만 저장됩니다.</p>
+  </div>
+</div>
+
+<!-- Main Content -->
+<main class="max-w-3xl mx-auto px-4 py-8">
+
+  <!-- Upload Card -->
+  <div class="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
+    <div class="p-6">
+      <h2 class="text-base font-semibold text-slate-700 mb-4">PDF 파일 업로드</h2>
+
+      <!-- Drop Zone -->
+      <div id="dropZone"
+        class="drop-zone border-2 border-dashed border-slate-300 rounded-xl p-10 text-center cursor-pointer hover:border-blue-400 hover:bg-blue-50 transition-all"
+        onclick="document.getElementById('fileInput').click()"
+        ondragover="handleDragOver(event)"
+        ondragleave="handleDragLeave(event)"
+        ondrop="handleDrop(event)">
+        <div class="text-5xl mb-3 select-none">📂</div>
+        <p class="text-slate-600 font-medium text-sm">PDF 파일을 여기에 끌어다 놓거나</p>
+        <p class="text-blue-600 text-sm font-semibold mt-1">클릭하여 파일 선택</p>
+        <p class="text-xs text-slate-400 mt-3">PDF 형식 · 최대 50MB</p>
+      </div>
+      <input type="file" id="fileInput" accept=".pdf,application/pdf" class="hidden" onchange="handleFileSelect(event)">
+
+      <!-- File Info -->
+      <div id="fileInfo" class="hidden mt-4 flex items-center gap-3 bg-slate-50 rounded-xl px-4 py-3">
+        <span class="text-2xl">📋</span>
+        <div class="flex-1 min-w-0">
+          <p id="fileName" class="text-sm font-semibold text-slate-700 truncate"></p>
+          <p id="fileSize" class="text-xs text-slate-500 mt-0.5"></p>
+        </div>
+        <button onclick="resetAll()" class="text-slate-400 hover:text-red-500 transition text-lg" title="파일 제거">✕</button>
+      </div>
+    </div>
+
+    <!-- Progress Steps -->
+    <div id="progressSection" class="hidden border-t border-slate-100 px-6 py-4">
+      <div class="flex items-center gap-2">
+        <div id="step1" class="step-item flex items-center gap-2 text-sm text-slate-400">
+          <span class="step-icon">⬜</span>
+          <span>텍스트 추출</span>
+        </div>
+        <span class="text-slate-300 mx-1">→</span>
+        <div id="step2" class="step-item flex items-center gap-2 text-sm text-slate-400">
+          <span class="step-icon">⬜</span>
+          <span>AI 요약</span>
+        </div>
+        <span class="text-slate-300 mx-1">→</span>
+        <div id="step3" class="step-item flex items-center gap-2 text-sm text-slate-400">
+          <span class="step-icon">⬜</span>
+          <span>완료</span>
+        </div>
+      </div>
+      <p id="statusMsg" class="text-xs text-slate-500 mt-2"></p>
+    </div>
+
+    <!-- Summarize Button -->
+    <div class="px-6 pb-6">
+      <button id="summarizeBtn" onclick="startSummarization()" disabled
+        class="w-full mt-4 bg-blue-600 hover:bg-blue-700 disabled:bg-slate-300 disabled:cursor-not-allowed text-white font-semibold py-3 rounded-xl transition-all text-sm">
+        AI 요약 시작
+      </button>
+    </div>
+  </div>
+
+  <!-- Error Box -->
+  <div id="errorBox" class="hidden mt-4 bg-red-50 border border-red-200 rounded-xl px-4 py-3 text-sm text-red-700 flex items-start gap-2">
+    <span class="text-lg mt-0.5">⚠️</span>
+    <div>
+      <p class="font-semibold">오류 발생</p>
+      <p id="errorMsg" class="mt-0.5"></p>
+    </div>
+  </div>
+
+  <!-- Summary Result -->
+  <div id="resultCard" class="hidden mt-6 bg-white rounded-2xl shadow-sm border border-slate-200 fade-in">
+    <div class="px-6 py-5 border-b border-slate-100 flex items-center justify-between">
+      <div class="flex items-center gap-2">
+        <span class="text-xl">✅</span>
+        <h2 class="font-bold text-slate-800">요약 결과</h2>
+      </div>
+      <div class="flex items-center gap-2">
+        <span id="pageCount" class="text-xs text-slate-500 bg-slate-100 px-2 py-1 rounded-full"></span>
+        <button onclick="copyResult(event)" class="text-xs text-blue-600 hover:text-blue-800 bg-blue-50 hover:bg-blue-100 px-3 py-1.5 rounded-lg transition font-medium">
+          📋 복사
+        </button>
+      </div>
+    </div>
+    <div class="px-6 py-5">
+      <div id="summaryContent" class="summary-content text-slate-700 text-sm leading-relaxed"></div>
+    </div>
+    <div class="px-6 pb-5">
+      <button onclick="resetAll()" class="text-sm text-slate-500 hover:text-slate-700 border border-slate-200 hover:border-slate-300 px-4 py-2 rounded-lg transition">
+        새 파일 요약하기
+      </button>
+    </div>
+  </div>
+
+</main>
+
+<!-- Footer -->
+<footer class="text-center py-6 text-xs text-slate-400">
+  DeepSeek V3.1 · OpenRouter API · PDF.js
+</footer>
+
+<script>
+  // ── Config ──────────────────────────────────────────────────────────────
+  const EMBEDDED_KEY = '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';
+  const MODELS = [
+    'google/gemma-4-31b-it:free',
+    'meta-llama/llama-3.3-70b-instruct:free',
+    'nvidia/nemotron-3-ultra-550b-a55b:free',
+  ];
+  const ENDPOINT = 'https://openrouter.ai/api/v1/chat/completions';
+  const MAX_CHARS = 40000; // ~10k tokens
+
+  pdfjsLib.GlobalWorkerOptions.workerSrc =
+    'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+
+  // ── State ────────────────────────────────────────────────────────────────
+  let selectedFile = null;
+  let extractedText = '';
+  let totalPages = 0;
+
+  // ── Init ─────────────────────────────────────────────────────────────────
+  (function init() {
+    const saved = localStorage.getItem('openrouter_api_key') || EMBEDDED_KEY;
+    document.getElementById('apiKeyInput').value = saved;
+    if (!localStorage.getItem('openrouter_api_key') && EMBEDDED_KEY) {
+      localStorage.setItem('openrouter_api_key', EMBEDDED_KEY);
+    }
+    if (window.location.protocol === 'file:') {
+      document.getElementById('fileProtocolBanner').classList.remove('hidden');
+    }
+  })();
+
+  function getApiKey() {
+    return localStorage.getItem('openrouter_api_key') || EMBEDDED_KEY;
+  }
+
+  // ── Settings ──────────────────────────────────────────────────────────────
+  function toggleSettings() {
+    const p = document.getElementById('settingsPanel');
+    p.classList.toggle('hidden');
+  }
+
+  function saveApiKey() {
+    const v = document.getElementById('apiKeyInput').value.trim();
+    if (v) localStorage.setItem('openrouter_api_key', v);
+  }
+
+  function toggleApiKeyVisibility() {
+    const inp = document.getElementById('apiKeyInput');
+    inp.type = inp.type === 'password' ? 'text' : 'password';
+  }
+
+  // ── Drag & Drop ───────────────────────────────────────────────────────────
+  function handleDragOver(e) {
+    e.preventDefault();
+    document.getElementById('dropZone').classList.add('drag-over');
+  }
+
+  function handleDragLeave(e) {
+    const zone = document.getElementById('dropZone');
+    if (!e.relatedTarget || !zone.contains(e.relatedTarget)) {
+      zone.classList.remove('drag-over');
+    }
+  }
+
+  function handleDrop(e) {
+    e.preventDefault();
+    document.getElementById('dropZone').classList.remove('drag-over');
+    const file = e.dataTransfer.files[0];
+    if (file) loadFile(file);
+  }
+
+  function handleFileSelect(e) {
+    const file = e.target.files[0];
+    if (file) loadFile(file);
+  }
+
+  function loadFile(file) {
+    hideError();
+    if (!file.type.includes('pdf') && !file.name.toLowerCase().endsWith('.pdf')) {
+      showError('PDF 파일만 업로드할 수 있습니다.');
+      return;
+    }
+    const MB50 = 50 * 1024 * 1024;
+    if (file.size > MB50) {
+      showError('파일 크기가 50MB를 초과합니다. 더 작은 파일을 선택해 주세요.');
+      return;
+    }
+    selectedFile = file;
+    document.getElementById('fileName').textContent = file.name;
+    document.getElementById('fileSize').textContent = formatSize(file.size);
+    document.getElementById('fileInfo').classList.remove('hidden');
+    document.getElementById('dropZone').classList.add('hidden');
+    document.getElementById('resultCard').classList.add('hidden');
+    document.getElementById('summarizeBtn').disabled = false;
+  }
+
+  // ── Progress UI ────────────────────────────────────────────────────────────
+  function setStep(stepNum, state) {
+    // state: 'pending' | 'active' | 'done'
+    const icons = { pending: '⬜', active: '🔄', done: '✅' };
+    const colors = { pending: 'text-slate-400', active: 'text-blue-600 font-semibold', done: 'text-green-600 font-semibold' };
+    const el = document.getElementById('step' + stepNum);
+    el.className = 'step-item flex items-center gap-2 text-sm ' + colors[state];
+    const iconEl = el.querySelector('.step-icon');
+    if (state === 'active') {
+      iconEl.innerHTML = '<span class="spinner inline-block">🔄</span>';
+    } else {
+      iconEl.innerHTML = '';
+      iconEl.textContent = icons[state];
+    }
+  }
+
+  function setStatus(msg) {
+    document.getElementById('statusMsg').textContent = msg;
+  }
+
+  // ── Main Flow ──────────────────────────────────────────────────────────────
+  async function startSummarization() {
+    if (!selectedFile) return;
+    const apiKey = getApiKey();
+    if (!apiKey) {
+      showError('OpenRouter API 키를 설정해 주세요. 상단의 ⚙️ 설정 버튼을 눌러 입력하세요.');
+      return;
+    }
+
+    hideError();
+    setBusy(true);
+    document.getElementById('progressSection').classList.remove('hidden');
+    document.getElementById('resultCard').classList.add('hidden');
+
+    try {
+      // Step 1: Extract text
+      setStep(1, 'active'); setStep(2, 'pending'); setStep(3, 'pending');
+      setStatus('PDF에서 텍스트를 추출하고 있습니다...');
+      const { text, pages, truncated } = await extractText(selectedFile);
+      totalPages = pages;
+      extractedText = text;
+      setStep(1, 'done');
+      if (truncated) {
+        setStatus(`텍스트 추출 완료 (처음 ${MAX_CHARS.toLocaleString()}자만 사용 — 문서가 너무 깁니다)`);
+      }
+
+      if (!text.trim()) {
+        throw new Error('PDF에서 텍스트를 추출할 수 없습니다. 이미지 기반 PDF이거나 보호된 파일일 수 있습니다.');
+      }
+
+      // Step 2: Summarize
+      setStep(2, 'active');
+      setStatus('AI가 문서를 분석하고 요약 중입니다...');
+      const summary = await callOpenRouter(apiKey, text, pages);
+      setStep(2, 'done');
+
+      // Step 3: Done
+      setStep(3, 'done');
+      setStatus('요약이 완료되었습니다.');
+      showResult(summary, pages);
+
+    } catch (err) {
+      showError(err.message || '알 수 없는 오류가 발생했습니다.');
+      document.getElementById('progressSection').classList.add('hidden');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function extractText(file) {
+    const arrayBuffer = await file.arrayBuffer();
+    const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
+    const numPages = pdf.numPages;
+    let fullText = '';
+
+    for (let i = 1; i <= numPages; i++) {
+      setStatus(`텍스트 추출 중... (${i}/${numPages} 페이지)`);
+      try {
+        const page = await pdf.getPage(i);
+        const content = await page.getTextContent();
+        const pageText = content.items.map(item => item.str).join(' ').replace(/\s+/g, ' ').trim();
+        if (pageText) fullText += `\n\n[페이지 ${i}]\n${pageText}`;
+      } catch {
+        fullText += `\n\n[페이지 ${i}: 추출 실패]`;
+      }
+    }
+
+    const truncated = fullText.length > MAX_CHARS;
+    return {
+      text: truncated ? fullText.slice(0, MAX_CHARS) + '\n\n[이하 내용 생략 — 길이 초과]' : fullText,
+      pages: numPages,
+      truncated
+    };
+  }
+
+  async function callOpenRouter(apiKey, text, pages, modelIndex = 0) {
+    const prompt = `다음은 PDF 문서(총 ${pages}페이지)에서 추출한 텍스트입니다. 이 문서를 아래 형식에 맞춰 한국어로 상세하게 요약해 주세요.
+
+## 📋 문서 개요
+(문서의 전반적인 주제, 목적, 성격을 2~3문장으로)
+
+## 🔑 핵심 내용
+(가장 중요한 내용을 bullet point로 5~10개)
+
+## 📊 주요 세부 사항
+(세부 내용 중 주목할 만한 것들)
+
+## 💡 결론 및 시사점
+(문서의 결론이나 핵심 메시지)
+
+---
+문서 내용:
+${text}`;
+
+    let res;
+    try {
+      res = await fetch(ENDPOINT, {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${apiKey}`,
+          'Content-Type': 'application/json',
+          'HTTP-Referer': 'http://localhost',
+          'X-Title': 'PDF-Summarizer'
+        },
+        body: JSON.stringify({
+          model: MODELS[modelIndex],
+          messages: [
+            {
+              role: 'system',
+              content: '당신은 전문 문서 분석가입니다. PDF 문서의 핵심 내용을 명확하고 체계적으로 한국어로 요약합니다. 마크다운 형식을 사용해 가독성을 높여 주세요.'
+            },
+            { role: 'user', content: prompt }
+          ],
+          max_tokens: 3000,
+          temperature: 0.3
+        })
+      });
+    } catch (networkErr) {
+      throw new Error('네트워크 오류: ' + (networkErr.message || String(networkErr)));
+    }
+
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      const msg = err?.error?.message || '';
+      if (res.status === 401) throw new Error('API 키가 유효하지 않습니다. 설정에서 키를 확인해 주세요.');
+      if (res.status === 402) throw new Error('API 크레딧이 부족합니다. OpenRouter 계정을 확인해 주세요.');
+      if (res.status === 429 || res.status === 404) {
+        if (modelIndex + 1 < MODELS.length) {
+          setStatus(`모델 전환 중... (${MODELS[modelIndex + 1]})`);
+          return callOpenRouter(apiKey, text, pages, modelIndex + 1);
+        }
+        throw new Error('모든 무료 모델이 일시적으로 사용 불가합니다. 잠시 후 다시 시도해 주세요.');
+      }
+      throw new Error(`API 오류 (${res.status})${msg ? ': ' + msg : ''}`);
+    }
+
+    const data = await res.json();
+    const content = data?.choices?.[0]?.message?.content;
+    if (!content) throw new Error('AI 응답에 내용이 없습니다. 다시 시도해 주세요.');
+    return content;
+  }
+
+  // ── Result Display ─────────────────────────────────────────────────────────
+  function showResult(summary, pages) {
+    const card = document.getElementById('resultCard');
+    document.getElementById('pageCount').textContent = `${pages}페이지`;
+    const container = document.getElementById('summaryContent');
+    container.innerHTML = renderMarkdown(summary);
+    card.classList.remove('hidden');
+    card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
+  function renderMarkdown(text) {
+    return text
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      .replace(/^## (.+)$/gm, '<h2>$1</h2>')
+      .replace(/^### (.+)$/gm, '<h3 style="font-weight:600;margin:1rem 0 0.4rem;color:#334155">$1</h3>')
+      .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+      .replace(/\*(.+?)\*/g, '<em>$1</em>')
+      .replace(/^[-•]\s+(.+)$/gm, '<li>$1</li>')
+      .replace(/(<li>.*<\/li>(\n|$))+/g, m => '<ul>' + m + '</ul>')
+      .replace(/^---$/gm, '<hr style="border:0;border-top:1px solid #e2e8f0;margin:1rem 0">')
+      .replace(/\n\n/g, '</p><p>')
+      .replace(/^(?!<[hul])(.+)$/gm, (m, c) => c.startsWith('<') ? m : `<p>${m}</p>`)
+      .replace(/<p><\/p>/g, '');
+  }
+
+  async function copyResult(e) {
+    const text = document.getElementById('summaryContent').innerText;
+    try {
+      await navigator.clipboard.writeText(text);
+      const btn = (e && e.target) ? e.target.closest('button') : document.querySelector('[onclick^="copyResult"]');
+      const orig = btn.innerHTML;
+      btn.innerHTML = '✅ 복사됨';
+      setTimeout(() => { btn.innerHTML = orig; }, 2000);
+    } catch {
+      showError('클립보드 복사에 실패했습니다.');
+    }
+  }
+
+  // ── Helpers ────────────────────────────────────────────────────────────────
+  function setBusy(on) {
+    const btn = document.getElementById('summarizeBtn');
+    btn.disabled = on;
+    btn.innerHTML = on
+      ? '<span class="spinner inline-block mr-2">⏳</span>처리 중...'
+      : 'AI 요약 시작';
+  }
+
+  function showError(msg) {
+    document.getElementById('errorMsg').textContent = msg;
+    document.getElementById('errorBox').classList.remove('hidden');
+  }
+
+  function hideError() {
+    document.getElementById('errorBox').classList.add('hidden');
+  }
+
+  function formatSize(bytes) {
+    if (bytes < 1024) return bytes + ' B';
+    if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB';
+    return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
+  }
+
+  function resetAll() {
+    selectedFile = null;
+    extractedText = '';
+    totalPages = 0;
+    document.getElementById('fileInput').value = '';
+    document.getElementById('fileInfo').classList.add('hidden');
+    document.getElementById('dropZone').classList.remove('hidden');
+    document.getElementById('progressSection').classList.add('hidden');
+    document.getElementById('resultCard').classList.add('hidden');
+    document.getElementById('summarizeBtn').disabled = true;
+    document.getElementById('summarizeBtn').innerHTML = 'AI 요약 시작';
+    hideError();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+</script>
+</body>
+</html>
